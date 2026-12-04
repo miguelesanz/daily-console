@@ -2,7 +2,7 @@
    row-level security rules in supabase/schema.sql. Never put a service_role key here.
    Leave both empty to run in "this browser only" mode. */
 window.CONSOLE_CONFIG = {
-  supabaseUrl: "",
-  supabaseKey: "",
+  supabaseUrl: "https://ppramgedhqtydehpybyf.supabase.co",
+  supabaseKey: "sb_publishable_tQCq8EVODGALLqyoL1chNA_ydFGUCDi",
   usernameDomain: "daily-console.example"
 };

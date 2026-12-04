@@ -15,3 +15,5 @@ create policy "add own entries" on public.entries
   for insert to authenticated with check (auth.uid() = user_id);
 create policy "change own entries" on public.entries
   for update to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+grant select, insert, update on public.entries to authenticated;
