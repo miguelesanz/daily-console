@@ -706,7 +706,7 @@ body.stickering #dayView main,body.stickering #homeView,body.stickering #weekVie
       var f = box.querySelector("form");
       f.addEventListener("submit", async function(ev){
         ev.preventDefault();
-        var n = box.querySelector("#lgName").value.trim().toLowerCase().replace(/[^a-z0-9._-]/g,"");
+        var n = box.querySelector("#lgName").value.trim().toLowerCase().split("@")[0].replace(/[^a-z0-9._-]/g,"");
         var p = box.querySelector("#lgPass").value, err = box.querySelector("#lgErr"), go = box.querySelector("#lgGo");
         if(!n || !p){ err.textContent = "Enter your name and password."; return; }
         go.disabled = true; err.textContent = "";
