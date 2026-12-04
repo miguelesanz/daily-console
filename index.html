@@ -614,6 +614,8 @@ body.stickering #dayView main,body.stickering #homeView,body.stickering #weekVie
   </div>
 </dialog>
 
+<script src="config.js"></script>
+<script src="vendor/supabase.js"></script>
 <script>
 (function(){
   "use strict";
@@ -666,7 +668,68 @@ body.stickering #dayView main,body.stickering #homeView,body.stickering #weekVie
   function lsSet(k,v){ try{ window.localStorage.setItem(k,v); return true; }catch(e){ return false; } }
   function lsKeys(){ var out=[]; try{ for(var i=0;i<localStorage.length;i++){ var k=localStorage.key(i); if(k&&k.indexOf("console-day-")===0) out.push(k); } }catch(e){} return out; }
 
+
+  /* ---------- optional sign-in with Supabase (kids' logins) ---------- */
+  function supaOn(){ var c=window.CONSOLE_CONFIG; return !!(c && c.supabaseUrl && c.supabaseKey && window.supabase && window.supabase.createClient); }
+  function makeDb(sb, uid){
+    return { collection:function(){ return {
+      doc:function(id){ return {
+        get:async function(){
+          var r = await sb.from("entries").select("data").eq("user_id",uid).eq("doc_id",id).maybeSingle();
+          if(r.error) throw r.error;
+          return { exists:!!r.data, data:function(){ return r.data ? r.data.data : null; } };
+        },
+        set:async function(body){
+          var r = await sb.from("entries").upsert({user_id:uid, doc_id:id, data:body, updated_at:new Date().toISOString()},{onConflict:"user_id,doc_id"});
+          if(r.error) throw r.error;
+        }
+      }; },
+      limit:function(n){ return { get:async function(){
+        var r = await sb.from("entries").select("doc_id,data").eq("user_id",uid).limit(n);
+        if(r.error) throw r.error;
+        return { docs:(r.data||[]).map(function(x){ return { id:x.doc_id, data:function(){ return x.data; } }; }) };
+      } }; }
+    }; } };
+  }
+  function showLogin(sb){
+    return new Promise(function(resolve){
+      var box = document.createElement("div");
+      box.style.cssText = "position:fixed;inset:0;z-index:99;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px";
+      box.innerHTML = '<form style="width:100%;max-width:340px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px;display:grid;gap:12px">'
+        + '<div style="font-size:22px;font-weight:700">Daily console</div>'
+        + '<div style="color:var(--muted);font-size:14px">Sign in with the name and password you were given.</div>'
+        + '<input id="lgName" autocomplete="username" autocapitalize="none" autocorrect="off" placeholder="Name" style="padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg)">'
+        + '<input id="lgPass" type="password" autocomplete="current-password" placeholder="Password" style="padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg)">'
+        + '<div id="lgErr" style="color:#b3261e;font-size:14px;min-height:18px"></div>'
+        + '<button id="lgGo" type="submit" style="padding:12px;border-radius:10px;border:0;background:var(--accent);color:var(--accent-ink);font-weight:600">Sign in</button></form>';
+      document.body.appendChild(box);
+      var f = box.querySelector("form");
+      f.addEventListener("submit", async function(ev){
+        ev.preventDefault();
+        var n = box.querySelector("#lgName").value.trim().toLowerCase().replace(/[^a-z0-9._-]/g,"");
+        var p = box.querySelector("#lgPass").value, err = box.querySelector("#lgErr"), go = box.querySelector("#lgGo");
+        if(!n || !p){ err.textContent = "Enter your name and password."; return; }
+        go.disabled = true; err.textContent = "";
+        var r = await sb.auth.signInWithPassword({ email: n+"@"+(window.CONSOLE_CONFIG.usernameDomain||"daily-console.example"), password: p });
+        go.disabled = false;
+        if(r.error || !r.data || !r.data.session){ err.textContent = "That name or password didn't work."; return; }
+        box.remove(); resolve(r.data.session);
+      });
+    });
+  }
+  async function trySupabase(){
+    var c = window.CONSOLE_CONFIG;
+    var sb = window.supabase.createClient(c.supabaseUrl, c.supabaseKey, { auth:{ persistSession:true, autoRefreshToken:true } });
+    var g = await sb.auth.getSession(), session = g && g.data && g.data.session;
+    if(!session) session = await showLogin(sb);
+    return { sb:sb, db:makeDb(sb, session.user.id), id:session.user.id };
+  }
+
   function initStore(){
+    if(supaOn()){
+      return trySupabase().then(function(r){ store.kind="db"; store.db=r.db; store.uid=r.id; store.sb=r.sb; })
+        .catch(function(){ if(lsSet("console-probe","1")) store.kind="local"; });
+    }
     var timeout = new Promise(function(res){ setTimeout(function(){ res(null); }, 6000); });
     var go = (async function(){
       if(!window.claude || !window.claude.use) return null;
@@ -2440,7 +2503,11 @@ body.stickering #dayView main,body.stickering #homeView,body.stickering #weekVie
   renderAll();
   initStore().then(function(){
     var h = location.hash.slice(1), mm;
-    if(store.kind==="db") $("privacy").textContent = "Saved privately to your account. Only you can read it.";
+    if(store.kind==="db"){
+      $("privacy").textContent = "Saved privately to your account. Only you can read it.";
+      if(store.sb){ var so = document.createElement("button"); so.type="button"; so.textContent="Sign out"; so.style.cssText="margin-left:10px;padding:2px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);font-size:13px";
+        so.addEventListener("click", function(){ store.sb.auth.signOut().then(function(){ location.reload(); }); }); $("privacy").appendChild(so); }
+    }
     else if(store.kind==="local"){ $("privacy").textContent = "Saved in this browser only."; showBanner("Cloud saving isn't available in this view, so entries are kept in this browser only. Use Export to keep a copy."); }
     else { $("privacy").textContent = "Not saved between visits."; showBanner("Nothing can be saved in this view. Use Export to keep what you write."); }
     return loadLayout().then(function(){
