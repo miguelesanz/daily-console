@@ -402,7 +402,7 @@ body.stickering #dayView main,body.stickering #homeView,body.stickering #weekVie
       <input type="text" id="p1" autocomplete="off" aria-label="Priority 1" placeholder="1">
       <input type="text" id="p2" autocomplete="off" aria-label="Priority 2" placeholder="2" style="margin-top:6px">
       <input type="text" id="p3" autocomplete="off" aria-label="Priority 3" placeholder="3" style="margin-top:6px">
-      <p class="soonline">Next: calendars (read only), then sleep, training and goals.</p>
+      <p class="soonline">Next: sleep, training and goals.</p>
     </section>
 <section class="card" data-panel="ritual" aria-labelledby="h-morning">
       <div class="head">
@@ -611,6 +611,18 @@ body.stickering #dayView main,body.stickering #homeView,body.stickering #weekVie
   <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
     <button class="btn" id="expCopyBtn" hidden>Copy</button>
     <button class="btn" id="expClose">Close</button>
+  </div>
+</dialog>
+<dialog id="feedDlg">
+  <h3>Calendar links</h3>
+  <p class="sub" style="margin:0 0 10px">Read-only calendars from iCloud, Outlook, school or sport apps. On iPhone: Calendar app, Calendars, (i) next to the calendar, turn on Public Calendar, Share Link, Copy. Anyone with the link can read that calendar, so keep it private.</p>
+  <div id="feedList" class="calist"></div>
+  <label class="field"><span>Name</span><input type="text" id="feedName" autocomplete="off" maxlength="40" placeholder="Family"></label>
+  <label class="field"><span>Link</span><input type="url" id="feedUrl" autocomplete="off" autocapitalize="none" autocorrect="off" placeholder="webcal://… or https://…"></label>
+  <div class="msg" id="feedMsg" role="status"></div>
+  <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+    <button class="btn primary" id="feedAdd" type="button">Test and add</button>
+    <button class="btn" id="feedClose" type="button">Close</button>
   </div>
 </dialog>
 
@@ -1031,7 +1043,7 @@ body.stickering #dayView main,body.stickering #homeView,body.stickering #weekVie
     month: new Arranger("month", "layout-month", { cols:[["mCal"],["mPlan"]], hidden:[] })
   };
   function arr(){ return ARR[view] || ARR.day; }
-  async function loadLayout(){ for(var k in ARR) await ARR[k].load(); await loadRitual(); await loadExercise(); await loadTitles(); await loadLook(); }
+  async function loadLayout(){ for(var k in ARR) await ARR[k].load(); await loadRitual(); await loadExercise(); await loadTitles(); await loadLook(); await loadFeeds(); }
 
   function renderTray(){
     var a = arr(), box = $("trayList"); box.innerHTML = "";
@@ -1203,31 +1215,18 @@ body.stickering #dayView main,body.stickering #homeView,body.stickering #weekVie
     function boxes(){ return Array.prototype.slice.call(host.querySelectorAll(".wev")); }
     function note(t){ if(seq!==weekSeq) return; boxes().forEach(function(b){ b.textContent=""; b.appendChild(el("div","sub",t)); }); }
     note("Loading…");
-    var mcp = null;
-    try{ mcp = window.claude && window.claude.use ? await window.claude.use("mcp") : null; }catch(e){ mcp = null; }
-    if(!mcp){ note("Open in Claude to see calendar"); return; }
-    try{
-      var cals = await mcp.callTool("Google Calendar","list_calendars",{},{cache:{staleTime:300000}});
-      var cp = cals && cals.payload, a0 = (cp && (cp.calendars || cp.items)) || [];
-      var use = a0.filter(function(c){ return c && c.id && !/classroom|holiday/i.test(c.id+" "+(c.summary||"")); });
-      var res = await Promise.all(use.map(function(c){
-        return mcp.callTool("Google Calendar","list_events",{calendarId:c.id, startTime:start+"T00:00:00", endTime:shift(start,7)+"T00:00:00", orderBy:"startTime", pageSize:50},{cache:{staleTime:60000}})
-          .then(function(r){ return (r && r.payload && r.payload.events) || []; });
-      }));
-      if(seq!==weekSeq) return;
-      var by = {};
-      res.forEach(function(list){ list.forEach(function(e){ var s = evStart(e); if(!s) return; var k = iso(s.d); (by[k] = by[k] || []).push({s:s, t:String(e.summary||"(no title)")}); }); });
-      boxes().forEach(function(b){
-        var evs = (by[b.getAttribute("data-day")] || []).sort(function(x,y){ return x.s.d - y.s.d; });
-        b.textContent = "";
-        if(!evs.length){ b.appendChild(el("div","sub","Nothing scheduled")); return; }
-        evs.slice(0,4).forEach(function(ev){ var r = el("div","we"); r.appendChild(el("b",null, ev.s.allDay ? "All day" : timeF.format(ev.s.d))); r.appendChild(el("span",null,ev.t)); b.appendChild(r); });
-        if(evs.length>4) b.appendChild(el("div","sub","+ "+(evs.length-4)+" more"));
-      });
-    }catch(e){
-      var code = e && e.code;
-      note(code==="not_in_manifest"||code==="approval_required"||code==="consent_required" ? "Allow Google Calendar, then reload" : (code==="server_not_connected"||code==="needs_reauth" ? "Connect Google Calendar" : "Calendar unavailable"));
-    }
+    var all = await allEvents(start, shift(start,7), 50);
+    if(seq!==weekSeq) return;
+    if(!all.sources){ note(all.msg || "No calendars connected"); return; }
+    var by = {};
+    all.list.forEach(function(ev){ var k = iso(ev.s.d); (by[k] = by[k] || []).push(ev); });
+    boxes().forEach(function(b){
+      var evs = (by[b.getAttribute("data-day")] || []).sort(function(x,y){ return x.s.d - y.s.d; });
+      b.textContent = "";
+      if(!evs.length){ b.appendChild(el("div","sub","Nothing scheduled")); return; }
+      evs.slice(0,4).forEach(function(ev){ var r = el("div","we"); r.appendChild(el("b",null, ev.s.allDay ? "All day" : timeF.format(ev.s.d))); r.appendChild(el("span",null,ev.t)); b.appendChild(r); });
+      if(evs.length>4) b.appendChild(el("div","sub","+ "+(evs.length-4)+" more"));
+    });
   }
   function renderWeek(byDate){
     var start = monday(anchor), host = $("wkDays"), today = iso(new Date()), sts = [];
@@ -1269,47 +1268,148 @@ body.stickering #dayView main,body.stickering #homeView,body.stickering #weekVie
   var timeF = new Intl.DateTimeFormat("en-AU",{hour:"numeric",minute:"2-digit"});
   var calSeq = 0;
   function evStart(e){ var s = e && e.start; if(!s) return null; if(s.dateTime) return {d:new Date(s.dateTime), allDay:false}; if(s.date) return {d:parse(s.date), allDay:true}; return null; }
+  /* ---------- calendars: Google (inside Claude) + calendar links (.ics, via /api/ics) ---------- */
+  var FEEDS = [], feedCache = {};
+  function cleanFeeds(raw){
+    if(!raw || !Array.isArray(raw.items)) return [];
+    return raw.items.filter(function(f){ return f && f.url; }).slice(0,10).map(function(f){ return { id:String(f.id||uid()), name:String(f.name||"Calendar").slice(0,40), url:String(f.url).slice(0,1000), on:f.on!==false }; });
+  }
+  async function loadFeeds(){
+    var raw = null;
+    try{
+      if(store.kind==="db"){ var q = await store.db.collection("data/users/"+store.uid).doc("cal-feeds").get(); raw = q.exists ? q.data() : null; }
+      else if(store.kind==="local"){ var v = lsGet("console-cal-feeds"); raw = v ? JSON.parse(v) : null; }
+    }catch(e){ raw = null; }
+    FEEDS = cleanFeeds(raw);
+  }
+  async function saveFeeds(){
+    var body = { items: FEEDS.map(function(f){ return {id:f.id, name:f.name, url:f.url, on:f.on}; }) };
+    if(store.kind==="db") await store.db.collection("data/users/"+store.uid).doc("cal-feeds").set(body);
+    else if(store.kind==="local"){ if(!lsSet("console-cal-feeds", JSON.stringify(body))) throw new Error("local"); }
+    feedCache = {};
+  }
+  function feedEndpoint(){ var c = window.CONSOLE_CONFIG || {}; return c.icsEndpoint || "/api/ics"; }
+  async function feedToken(){
+    if(!store.sb) return null;
+    try{ var g = await store.sb.auth.getSession(); return g && g.data && g.data.session ? g.data.session.access_token : null; }catch(e){ return null; }
+  }
+  async function fetchFeed(f, from, to, fresh){
+    var key = f.url+"|"+from+"|"+to, hit = feedCache[key];
+    if(!fresh && hit && Date.now()-hit.at < 600000) return hit.list;
+    var tok = await feedToken(); if(!tok) throw new Error("sign_in");
+    var r = await fetch(feedEndpoint(), { method:"POST", headers:{ "Content-Type":"application/json", "Authorization":"Bearer "+tok }, body: JSON.stringify({ url:f.url, from:from, to:to, name:f.name }) });
+    var j = null; try{ j = await r.json(); }catch(e){}
+    if(!r.ok) throw new Error((j && j.error) || ("http_"+r.status));
+    var list = ((j && j.events) || []).map(function(e){
+      return { s: e.allDay ? {d:parse(e.date), allDay:true} : {d:new Date(e.start), allDay:false}, t:String(e.title||"(no title)"), cal:f.name };
+    }).filter(function(e){ var k = iso(e.s.d); return k>=from && k<to; });
+    feedCache[key] = { at:Date.now(), list:list };
+    return list;
+  }
+  async function googleEvents(from, to, size){
+    var mcp = null;
+    try{ mcp = window.claude && window.claude.use ? await window.claude.use("mcp") : null; }catch(e){ mcp = null; }
+    if(!mcp) return { ok:false, list:[] };
+    try{
+      var cals = await mcp.callTool("Google Calendar","list_calendars",{},{cache:{staleTime:300000}});
+      var cp = cals && cals.payload, a0 = (cp && (cp.calendars || cp.items)) || [];
+      var use = a0.filter(function(c){ return c && c.id && !/classroom|holiday/i.test(c.id+" "+(c.summary||"")); });
+      var res = await Promise.all(use.map(function(c){
+        return mcp.callTool("Google Calendar","list_events",{calendarId:c.id, startTime:from+"T00:00:00", endTime:to+"T00:00:00", orderBy:"startTime", pageSize:size},{cache:{staleTime:60000}})
+          .then(function(r){ return {c:c, ev:(r && r.payload && r.payload.events) || []}; });
+      }));
+      var out = [];
+      res.forEach(function(x){ x.ev.forEach(function(e){ var s = evStart(e); if(s) out.push({s:s, t:String(e.summary||"(no title)"), cal:String(x.c.summary||"")}); }); });
+      return { ok:true, list:out };
+    }catch(e){
+      var code = e && e.code;
+      return { ok:false, list:[], msg: code==="server_not_connected"||code==="needs_reauth" ? "Connect Google Calendar in Claude settings, then reload." : (code==="not_in_manifest"||code==="approval_required"||code==="consent_required" ? "Allow Google Calendar for this page, then reload." : "Could not load Google calendars.") };
+    }
+  }
+  // Every source for a date range, merged. sources = how many sources answered.
+  async function allEvents(from, to, size){
+    var g = await googleEvents(from, to, size);
+    var on = FEEDS.filter(function(f){ return f.on; });
+    var bad = [];
+    var lists = await Promise.all(on.map(function(f){ return fetchFeed(f, from, to).catch(function(){ bad.push(f.name); return null; }); }));
+    var out = g.list.slice(), sources = g.ok ? 1 : 0;
+    lists.forEach(function(l){ if(l){ sources++; out = out.concat(l); } });
+    var seen = {};
+    out = out.filter(function(e){ var k = e.t.toLowerCase()+"|"+(e.s.allDay ? iso(e.s.d) : +e.s.d); if(seen[k]) return false; seen[k]=1; return true; });
+    out.sort(function(a,b){ return a.s.d - b.s.d; });
+    var msg = "";
+    if(!sources) msg = bad.length ? "Couldn't refresh "+bad.join(", ") : (g.msg || "No calendars yet. Add a calendar link.");
+    return { list:out, sources:sources, bad:bad, msg:msg };
+  }
   async function renderCalendars(host){
     var seq = ++calSeq;
     host.appendChild(el("div","label","Calendars · next 7 days"));
     var list = el("div","calist"); host.appendChild(list);
-    host.appendChild(el("p","sub","Google calendars, read only. iCloud and work calendars are not connected yet."));
+    var foot = el("p","sub",""); host.appendChild(foot);
+    var mb = el("button","btn","Calendar links"); mb.type="button"; mb.addEventListener("click", openFeeds); host.appendChild(mb);
     function say(t){ if(seq!==calSeq) return; list.textContent=""; list.appendChild(el("div","big empty",t)); }
     say("Loading…");
-    var mcp = null;
-    try{ mcp = window.claude && window.claude.use ? await window.claude.use("mcp") : null; }catch(e){ mcp = null; }
-    if(!mcp){ say("Calendars need this page opened in Claude with Google Calendar connected."); return; }
-    try{
-      var today = iso(new Date());
-      var cals = await mcp.callTool("Google Calendar","list_calendars",{},{cache:{staleTime:300000}});
-      var cp = cals && cals.payload, arr0 = (cp && (cp.calendars || cp.items)) || [];
-      var use = arr0.filter(function(c){ return c && c.id && !/classroom|holiday/i.test(c.id+" "+(c.summary||"")); });
-      var out = [];
-      var res = await Promise.all(use.map(function(c){
-        return mcp.callTool("Google Calendar","list_events",{calendarId:c.id, startTime:today+"T00:00:00", endTime:shift(today,7)+"T00:00:00", orderBy:"startTime", pageSize:25},{cache:{staleTime:60000}})
-          .then(function(r){ return {c:c, ev:(r && r.payload && r.payload.events) || []}; });
-      }));
-      res.forEach(function(x){ x.ev.forEach(function(e){ var s = evStart(e); if(s) out.push({s:s, t:String(e.summary||"(no title)"), cal:String(x.c.summary||"")}); }); });
-      if(seq!==calSeq) return;
-      out.sort(function(a,b){ return a.s.d - b.s.d; });
-      list.textContent = "";
-      if(!out.length){ say("Nothing in your Google calendars for the next 7 days."); return; }
-      var last = "", shown = 0;
-      out.forEach(function(ev){
-        if(shown>=10) return; shown++;
-        var key = iso(ev.s.d);
-        if(key!==last){ last=key; list.appendChild(el("div","dh2", key===today ? "Today" : shortDay.format(ev.s.d))); }
-        var row = el("div","ev"); row.appendChild(el("span","tm", ev.s.allDay ? "All day" : timeF.format(ev.s.d)));
-        row.appendChild(el("span",null,ev.t)); list.appendChild(row);
-      });
-      if(out.length>shown) list.appendChild(el("div","sub","+ "+(out.length-shown)+" more this week"));
-    }catch(e){
-      var code = e && e.code;
-      if(code==="server_not_connected" || code==="needs_reauth") say("Connect Google Calendar in Claude settings, then reload.");
-      else if(code==="not_in_manifest" || code==="approval_required" || code==="consent_required") say("Allow Google Calendar for this page, then reload.");
-      else say("Could not load calendars right now. Reload to try again.");
-    }
+    var today = iso(new Date());
+    var all = await allEvents(today, shift(today,7), 25);
+    if(seq!==calSeq) return;
+    var names = FEEDS.filter(function(f){ return f.on; }).map(function(f){ return f.name; });
+    foot.textContent = "Read only. " + (names.length ? "Links: "+names.join(", ")+"." : "No calendar links added yet.") + (all.bad.length && all.sources ? " Couldn't refresh "+all.bad.join(", ")+"." : "");
+    if(!all.sources){ say(all.msg); return; }
+    list.textContent = "";
+    var out = all.list;
+    if(!out.length){ say("Nothing in your calendars for the next 7 days."); return; }
+    var last = "", shown = 0;
+    out.forEach(function(ev){
+      if(shown>=10) return; shown++;
+      var key = iso(ev.s.d);
+      if(key!==last){ last=key; list.appendChild(el("div","dh2", key===today ? "Today" : shortDay.format(ev.s.d))); }
+      var row = el("div","ev"); row.appendChild(el("span","tm", ev.s.allDay ? "All day" : timeF.format(ev.s.d)));
+      row.appendChild(el("span",null,ev.t)); list.appendChild(row);
+    });
+    if(out.length>shown) list.appendChild(el("div","sub","+ "+(out.length-shown)+" more this week"));
   }
+  function feedMsg(t){ $("feedMsg").textContent = t; }
+  function maskUrl(u){ return u.length>28 ? u.slice(0,25)+"…" : u; }
+  function drawFeeds(){
+    var host = $("feedList"); host.textContent = "";
+    if(!FEEDS.length){ host.appendChild(el("div","sub","No links yet.")); return; }
+    FEEDS.forEach(function(f){
+      var row = el("div","ev"); row.style.alignItems="center";
+      var cb = el("input"); cb.type="checkbox"; cb.checked=f.on; cb.setAttribute("aria-label","Show "+f.name);
+      cb.addEventListener("change", async function(){ f.on = cb.checked; try{ await saveFeeds(); feedMsg("Saved."); refreshCalViews(); }catch(e){ feedMsg("Couldn't save."); } });
+      row.appendChild(cb);
+      var t = el("span",null,f.name+" · "+maskUrl(f.url)); t.style.flex="1"; row.appendChild(t);
+      var del = el("button","btn","Remove"); del.type="button"; del.style.height="32px";
+      del.addEventListener("click", async function(){ FEEDS = FEEDS.filter(function(x){ return x.id!==f.id; }); try{ await saveFeeds(); feedMsg("Removed."); }catch(e){ feedMsg("Couldn't save."); } drawFeeds(); refreshCalViews(); });
+      row.appendChild(del); host.appendChild(row);
+    });
+  }
+  function openFeeds(){
+    feedMsg(store.sb ? "" : "Calendar links work in the web version when you're signed in.");
+    drawFeeds();
+    var d = $("feedDlg"); if(d.showModal) d.showModal(); else d.setAttribute("open","");
+  }
+  function refreshCalViews(){ try{ if(typeof loadView==="function") loadView(); }catch(e){} }
+  $("feedClose").addEventListener("click", function(){ var d=$("feedDlg"); if(d.close) d.close(); else d.removeAttribute("open"); refreshCalViews(); });
+  $("feedAdd").addEventListener("click", async function(){
+    var name = $("feedName").value.trim() || "Calendar", url = $("feedUrl").value.trim();
+    if(!/^(webcals?|https):\/\//i.test(url)){ feedMsg("Paste a link that starts with webcal:// or https://"); return; }
+    if(FEEDS.some(function(f){ return f.url===url; })){ feedMsg("That link is already added."); return; }
+    if(FEEDS.length>=10){ feedMsg("Up to 10 links."); return; }
+    var go = $("feedAdd"); go.disabled = true; feedMsg("Testing the link…");
+    var today = iso(new Date()), f = { id:uid(), name:name, url:url, on:true };
+    try{
+      var l = await fetchFeed(f, today, shift(today,30), true);
+      FEEDS.push(f); await saveFeeds();
+      $("feedName").value=""; $("feedUrl").value="";
+      feedMsg("Added. "+l.length+" event"+(l.length===1?"":"s")+" in the next 30 days.");
+      drawFeeds(); refreshCalViews();
+    }catch(e){
+      var m = e && e.message;
+      feedMsg(m==="sign_in" ? "Sign in first, then try again." : m==="bad_link" ? "That link isn't a calendar link I can read." : m==="not_a_calendar" ? "That link didn't return a calendar." : "Couldn't read that link ("+(m||"error")+"). Check it and try again.");
+    }
+    go.disabled = false;
+  });
   function renderHome(byDate, wdoc, mdoc){
     var today = iso(new Date()), d = dayOf(byDate, today), st = stats(d);
     function body(id){ var t = ARR.home.el[id].querySelector(".tbody"); t.textContent = ""; return t; }
